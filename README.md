@@ -74,7 +74,7 @@ you're at, and the page remembers it.
   follow-up message, and each round's answers arrive as a new page in the next reply. Start the conversation
   on the web; you can carry it on in the desktop app. This page can't take pasted images.
 - **Your own web app:** the `hosted` client runs the page in a sandboxed iframe that talks to your app over
-  `postMessage`. See "Hosted" in [SKILL.md](SKILL.md).
+  `postMessage`. See [clients/hosted.md](clients/hosted.md).
 
 ## Contributing
 
