@@ -57,7 +57,7 @@ and Send carries it after the reply's text as a Markdown image
 1 MiB is redrawn smaller first. Text on the clipboard wins over an image, so a copied
 spreadsheet range pastes as text. Inline pages say they can't take images.
 
-Files: `page.html` (shared UI, design and round logic), `render.py` (embeds state,
+Files: `clients/` (one file per client), `page.html` (shared UI, design and round logic), `render.py` (embeds state,
 selects the client and isolates inline styles), `codex.css` (small inline layout
 and contrast adjustments) and `serve.py` (Codex's local
 page server). Edit only state for a discussion. In the commands below, `<skill>`
@@ -65,18 +65,29 @@ is the folder holding this file; run the scripts with Python 3.
 
 ## Choose the client
 
+Read the file for your client before you start; it says where the state lives
+and how a round is published and comes back. Everything else in this file
+applies to every client.
+
+| Where you are | Client | Read |
+| --- | --- | --- |
+| Claude Code, claude.ai/code (Artifact page) | `claude` | [clients/claude.md](clients/claude.md) |
+| A Codex desktop task | `browser` | [clients/codex.md](clients/codex.md) |
+| A ChatGPT Work conversation, web or desktop | `codex` (inline) | [clients/chatgpt.md](clients/chatgpt.md) |
+| A project that hosts its own pages | `hosted` | [clients/hosted.md](clients/hosted.md) |
+
 In a **ChatGPT Work conversation**, use the same inline discussion on web and in
 the desktop app, including when the conversation starts on desktop or the
 executor runs on Windows. Keep using the inline route when the user switches
-devices. Use the local browser workflow below for a **Codex desktop task**.
-Keep all reply boxes together on one page and use the same numbered state
-and answering rules in every client.
+devices. Keep all reply boxes together on one page and use the same numbered state
+and answering rules in every client. "Claude" in this file means the current
+assistant; Claude's publish/watch/comment steps apply only in Claude.
 
 **A project's own host comes first.** If the project's instructions or your system
 prompt name a host for discussion pages (for example, a page served by the
 project's own web app, answered from a chat thread), follow them: they say where
 the state lives, how a round is published and how replies come back, and they win
-over the defaults here. Such a host uses the **hosted** client below. Everything
+over the defaults here. Such a host uses the **hosted** client. Everything
 under "Start a discussion" and "Answer a round" still applies.
 
 `page.html` is shared: layout, keyboard, draft, and sent-state fixes affect every
@@ -84,153 +95,6 @@ client. Delivery differs: Claude uses Artifact comments/store and republishing;
 a project host uses its own publish step and its app; Codex uses `serve.py`, the
 CLI queue, and the same local JSON for each new round.
 Keep host-specific behavior in its client branch; do not fork the page template.
-
-### Hosted: a page inside a project's web app
-
-For a project that serves discussion pages from its own app. The page runs in a
-sandboxed iframe with no storage and talks to its parent only through
-`postMessage` on the `discuss/1` bridge (the requests are listed in `page.html`):
-`send` delivers a round's replies, `draft` saves unsent replies, `version`
-reports the latest round, `reload` shows it, `upload` stores a pasted image and
-`image` hands one back as a `data:` URL. The app either renders the page
-with `python <skill>/render.py STATE.json PAGE.html --client hosted --assistant NAME`
-or makes the same substitutions itself; if it reimplements `problems()`, it keeps
-the wording identical, so both refuse the same states the same way. The project's
-instructions cover the rest.
-
-### Codex: browser discussion page
-
-1. Save the usual JSON state in the task's durable visualization/output directory,
-   outside git. Use `who: "codex"` for answers. Obtain the actual current chat UUID
-   from the task context/tool metadata; never guess a target or use a title match.
-2. Confirm `codex queue --help` is available. Start this temporary local server in
-   a retained terminal session:
-   `python <skill>/serve.py STATE.json --thread CHAT_UUID`.
-   It binds only to `127.0.0.1`, prints its URL, and records `browser_url` and
-   `thread_id` in the state. Reuse a running server for that discussion; do not
-   register a scheduled task, deploy anything, or start a competing agent session.
-3. Open that HTTP URL with the browser tools or `open_in_codex`, and return a
-   clickable URL. Keep a user-facing browser tab as a deliverable. The actual
-   browser page supplies all reply boxes and the Send button.
-   Do not substitute an inline visualization or raw `file:` preview.
-   A pasted image is saved as `<slug>-images/<name>` next to the state; a reply
-   names it `![image](/images/<name>)`.
-4. **Send** stores a submission in `<slug>-replies/<UUID>.json` next to the state,
-   then uses the documented `codex queue --thread UUID --message TEXT` command
-   to queue one short Markdown link, `/discuss · replies to round N`, into this
-   chat. The linked receipt carries the full replies and state path; keep paths,
-   UUIDs and procedural instructions out of the visible message. This avoids Windows' command-length
-   limit for long replies. The target is fixed at server launch. No shell command
-   is assembled from reply text. "Queued" is acceptance by the queue, not proof
-   that the agent has answered. Test only with an unmistakably assistant-generated
-   transport probe, never a fabricated user approval.
-5. An incoming `[/discuss ...]` message may be a Markdown link to a local
-   submission JSON instead of carrying its full text. Read the link target's
-   `text` field and load the JSON at its `state` path (older messages name the
-   state directly in the message). Process each submission only once: append its UUID to the state's
-   `processed_submissions` when completing the round. For a synthetic transport
-   probe, acknowledge the transport only; do not treat it as a user's decision.
-6. **Answer on the same page:** append user/assistant entries and outcomes, advance
-   `round`, preserve `browser_url`/`thread_id`, and replace the same JSON atomically
-   (write a sibling temporary file, then `Path.replace`). The server renders the
-   current JSON on each load, so no separate render command is needed. The browser
-   polls its local version and refreshes once a newer round exists and no edits
-   remain unsent. The terminal server must remain running while the user uses it;
-   stop that owned process when the discussion is finished or the user asks.
-
-The server rejects cross-origin submissions and serves only this discussion, not
-a directory of files. Delivery failures leave drafts and saved submissions intact.
-Unknown delivery outcomes are not automatically retried; inspect the chat before
-requeuing. Copy replies remains a fallback. If the CLI cannot reach the current
-desktop chat, say so; do not silently replace the requested browser workflow.
-
-Verification: `python -m unittest discover -s <skill> -p "test_*.py"`:
-`test_serve.py` covers endpoint boundaries,
-idempotency, uncertain delivery, and long replies; `test_render.py` renders every
-client from the shared page, so a fix for one can't silently break another.
-Browser tests must additionally exercise actual text entry, Send, and round refresh.
-The [official CLI reference](https://learn.chatgpt.com/docs/cli/reference#codex-queue)
-documents the queue command.
-
-### Codex: native reply form (only if requested)
-
-Use `functions.request_user_input_async` when available. Each `questions` entry
-has a `title` containing the point number, title, and your current position, and
-`options` from the point's choices (see the state format below). The user can also type their own reply. Include only open points, and keep the questions concise. For a long list,
-present a few related points at a time; preserve their original numbers. Do not
-use the Plan-only `request_user_input` tool in Default mode.
-
-Save the usual JSON state in the task's visualization/output directory. Native
-replies need no `[/discuss]` prefix: map them to the numbers in the pending form,
-append them to the state, do accepted work, and answer each point. Show the next
-round's answers in chat and open a fresh form for anything still requiring input.
-Never treat a preselected option or lack of a reply as agreement. Do not repeatedly
-reissue a form while its answers are pending. If the tool is unavailable, use
-numbered chat replies and say so rather than promising an interactive page.
-
-**Observed limitation (2026-10-22):** in Codex desktop the inline HTML discussion
-rendered but could not be clicked or typed into. The page's browser
-tests used a mock host and did not establish live chat interactivity. Opening the
-raw HTML with `open_in_codex` also does not supply the visualization host bridge.
-Do not say "use the form directly below" based only on rendering or mock tests.
-
-### ChatGPT Work (web and desktop) and Codex: inline discussion
-
-Render the shared page with the ChatGPT settings below. A web-started discussion
-accepted replies in both ChatGPT clients on 2026-11-03. For a desktop-started
-conversation, verify file delivery and Send separately. If the inline card is
-missing, check whether the chat can resolve the generated HTML before retrying.
-A successful local render alone does not verify delivery. In one desktop-started
-Work chat the Windows file reference produced no card, and a separate HTML code
-preview rejected even a plain ping with "The thread is unavailable". If you see
-this combination, stop retrying that preview. The verified workaround is to
-start a new Work conversation on the web and run the skill there. The user can
-then continue that same discussion in the desktop app.
-
-In a Codex task, use inline only on request or when live interaction is verified
-in that client. Use the Codex browser page if its preview behaves like an image.
-
-- Store `<slug>.json` in the thread's visualization directory supplied in the
-  environment, or a durable task-owned output directory. Use a unique slug in
-  this chat. Do not put private discussion state into git.
-- Use `who: "codex"` for your answers (`claude` remains valid for old history).
-  Render `python <skill>/render.py STATE.json ROUND.html --client codex`.
-  In ChatGPT, add `--assistant ChatGPT` to label the Send button correctly.
-  Use a new output filename for each round, e.g. `<slug>-r2.html`, keeping the
-  JSON file as the current source of truth.
-- Keep the renderer's shared fonts, cards and controls. It scopes the original
-  stylesheet to `#discuss-root` and prefixes its variables with `--discuss-`.
-  Do not restore bare `--muted` or `--accent`: the inline host uses those names
-  for fills, which can make discussion text unreadable. Change the shared design
-  in `page.html`; reserve `codex.css` for inline-only adjustments.
-- Display the HTML in the final response with the native inline reference:
-  `visualize{"path":"/absolute/thread/path/<slug>-r2.html"}`.
-  A file tab or ordinary browser does not supply the Codex send bridge.
-  A saved Page embed is a different surface and does not establish direct Send
-  support. Do not replace inline Send with a save-then-read workflow unless the
-  user explicitly chooses it.
-- **Send to Codex** calls `window.openai.sendFollowUpMessage({prompt, title})`.
-  It opens the host's confirmation. A resolved promise does not prove delivery,
-  so replies remain drafts and resendable. Each send includes the current replies;
-  reconcile repeated sends against the latest state, without executing an accepted
-  action twice. For an old-round reply, retain newer answers and decisions, merge
-  only new user intent, and ask only if it conflicts with a later decision.
-- Answers appear in a **new inline page in the next response**. Old pages do not
-  refresh. Do not use Artifact tools, comment watches, or scheduled polling here.
-- Drafts use `window.openai.widgetState` / `setWidgetState` in `privateContent`,
-  keyed by slug and round. No draft is implicitly sent as model context. State
-  snapshots stay below 16 KiB; larger drafts remain in the open view with a copy
-  warning. Sends carry the full text, without Claude's 4 KB comment/store path.
-- If the bridge is unavailable or rejects a send, **Copy replies** exposes the
-  exact text to paste into this chat. Never claim a send or persistence succeeded
-  just because HTML rendered. Validate the host handoff with a real user send;
-  browser tests with a mock bridge verify only the page's side of the contract.
-
-The installed `visualize` skill documents this bridge and inline reference.
-On CLI clients without the inline host, provide the rendered page with Copy
-replies as the fallback. The rules below still govern answering each point;
-"Claude" means the current assistant. Claude's publish/watch/comment steps apply
-only in Claude.
 
 ## When to start
 
@@ -270,7 +134,7 @@ Stay in chat when:
      summarizes it; it never replaces it.
    Pick a `slug` (at most 24 characters, `a-z0-9-`) and a short `title` for the
    whole page; `topic` is an optional one-line context.
-2. **Write the state** to the Codex or project-host location above, or
+2. **Write the state** to the location your client's file names, or
    `<scratchpad>/discuss/<slug>.json`, where `<scratchpad>` is the session's
    scratch or temporary directory. On Windows keep the names short: a session
    scratchpad path can already be about 195 characters, and MAX_PATH is 260.
@@ -317,13 +181,13 @@ Stay in chat when:
    still open (`**Still open:** ...`). Rewrite it each time you answer the point.
    The page shows it in place of everything before the latest exchange, so it must
    stand on its own; a point without one shows its whole thread.
-3. **Present the round.** In Codex, use the browser page above (or the optional
+3. **Present the round.** In Codex, use the browser page in clients/codex.md (or the optional
    HTML path when appropriate). With a project host, publish as its instructions
    say and skip step 4. In Claude, render and publish:
    `python <skill>/render.py <scratchpad>/discuss/<slug>.json`
    writes `<slug>.html` beside it (it refuses a malformed state and says why).
    Publish that file with the Artifact tool (with the artifacts connector
-   instead, see "Claude Artifact tools" below):
+   instead, see "Claude Artifact tools" in clients/claude.md):
    `capabilities: {"comments": {}, "db": {}, "assets": {}}` (`db` carries the replies;
    the comment only names them; `assets` holds pasted images), `icon: "chat"`, a
    one-sentence `description`. Add the returned `url` to the state as `"url"`.
@@ -445,7 +309,7 @@ the next free number and answer it there.
      should wait for a trigger; its `outcome` names the trigger.
 3. **Republish.** Set `round` to `nextRound`
    and `updated` to now. In Codex browser mode, atomically update the same JSON
-   state as described above; keep the existing URL. On the optional inline path,
+   state as clients/codex.md describes; keep the existing URL. On the optional inline path,
    render a new round file and include its inline reference. With a project host,
    republish as its instructions say, then end the turn with the one-line
    tally described at the top (step 4 does not apply). In Claude, render and publish
@@ -462,50 +326,3 @@ the next free number and answer it there.
 Say so in chat in one line; the page's closed points already list the decisions.
 A decision that should outlast the session goes wherever the project keeps its
 decisions (the repo, a doc, a ticket); the page is not a record.
-
-## Claude Artifact tools
-
-The steps above name the `Artifact`, `ArtifactComments` and `ArtifactData`
-tools. A session that has the artifacts connector instead (as claude.ai cloud
-sessions do) does the same jobs with the connector's tools:
-
-| Job | Artifact tools | Artifacts connector |
-| --- | --- | --- |
-| First publish | `Artifact` with `capabilities` | `publish_files` (the page as `index.html`, with `title` and `icon`), then `declare_capabilities` with `{"comments": {}, "db": {}, "assets": {}}` and the publish's `version` as `base_version`: a publish can't carry capabilities |
-| Republish | `Artifact` on the same file | `publish_files` with `slug` and the last `version` as `base_version`; the declaration carries over |
-| Check the watch | `ArtifactComments` `watch` | `watch` with the `slug` |
-| Read a round | `ArtifactData` `get` | `db_get` with path `rounds/<id>` |
-| Read an image | not established; if your tools can't, say so on the point | `read_asset` with the `slug` and the `<id>` from the mark |
-| Close the threads | `ArtifactComments` `reply`, `resolve` | `reply_comment`, `resolve_comment` |
-| Recover the state | `Artifact` `read` | `read_artifact` |
-
-Two differences seen with the connector:
-
-- The publish result and `watch` can report `not_armed` (`no_address`) while
-  Send still reaches the session. Tell the user to press Send, and offer Copy
-  replies only if no round arrives.
-- `read_comments` may not list the page's threads, and `reply_comment` and
-  `resolve_comment` then answer `not found`. Skip step 4 of "Answer a round"
-  and don't mention it: the open threads are harmless, and the chat tally is
-  the whole report.
-
-## Claude Artifact limits
-
-- The comment is what the session's chat shows, so every send is saved to the
-  page's store (`rounds/r<N>-<id>`) and the comment only names the document; the
-  store keeps every send. Only if the store write fails does the comment carry
-  the replies, and a comment carries at most 4 KB.
-- Unsent and sent replies and closes, new points and collapsed cards live in the user's
-  browser storage, keyed by slug and round, so a new round starts clean.
-- Only the page's editors can send to Claude. Anyone else can use
-  **Copy replies**.
-- Claude's app refuses a Send when it isn't sure the press was meant for the
-  page: focus came straight from its message box, or a permission or question
-  card is waiting in a session. It shows "Not sent to Claude", and the page
-  says what to do: answer the card, click once on the conversation, wait 6
-  seconds, Send again. The session is fine; nothing needs republishing.
-- A page published before images existed can't take them until `assets` is added
-  to its declaration: read it, add `assets`, and declare before republishing.
-- `read_asset` serves only an artifact the user owns that nobody else has written
-  to, so an image can become unreadable once someone else has sent from a shared page.
-
